@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>TEAM Running Game</title>
+  <style>
+    :root{
+      --bg:#ffffff;            /* white background */
+      --red:#C9301F;           /* TEAM red */
+      --blue:#132766;          /* TEAM blue */
+      --ink:#1b1f2a;           /* ui text */
+      --shadow:rgba(0,0,0,.1);
+      --road:#e0e0e0;          /* solid road */
+      --sidewalk:#d2d2d2;      /* solid sidewalk */
+      --window:#ffd86b;        /* solid window light */
+      --b1:#222a4f;            /* far buildings */
+      --b2:#2f3770;            /* near buildings */
+    }
+    html,body{ margin:0; padding:0; height:100%; background:var(--bg); font-family: ui-rounded, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial; color:var(--ink); user-select:none; overflow:hidden; touch-action:manipulation; }
+    .wrap{ height:100%; width:100%; display:grid; place-items:center; position:relative; }
+    canvas{ width:min(100vw, 900px); height:calc(min(100vw, 900px) * 9/16); max-height:85vh; border-radius:18px; box-shadow:0 20px 40px var(--shadow); background:var(--bg); outline:none; touch-action:none; }
+    .hud{ position:absolute; inset:0; pointer-events:none; display:flex; align-items:flex-start; justify-content:space-between; padding:14px 18px; font-weight:900; }
+    .score{font-size:clamp(14px,2.2vw,24px); color:var(--red); background:rgba(0,0,0,.05); padding:8px 12px; border-radius:12px;}
+    .title{ position:absolute; top:10px; left:50%; transform:translateX(-50%); font-weight:900; font-size:clamp(16px,3vw,28px); letter-spacing:.6px; color:var(--blue);}
+    .overlay{ position:absolute; inset:0; display:grid; place-items:center; backdrop-filter: blur(2px); pointer-events:none; }
+    .card{ background:rgba(255,255,255,.97); color:var(--blue); border:2px solid var(--red); border-radius:20px; padding:18px 20px; text-align:center; max-width:560px; box-shadow:0 10px 20px var(--shadow); pointer-events:auto; animation:pop .35s ease-out; }
+    @keyframes pop{from{transform:translateY(8px) scale(.98); opacity:0} to{transform:none; opacity:1}}
+    .btns{display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:10px}
+    button{ appearance:none; border:none; cursor:pointer; font-weight:900; padding:12px 18px; border-radius:14px; font-size:16px; color:#fff; background:var(--blue); box-shadow:0 4px 12px rgba(0,0,0,.2); }
+    button.secondary{ background:var(--red); }
+    .muter{position:absolute; right:14px; bottom:14px; pointer-events:auto}
+    .muter button{font-size:13px; padding:8px 12px; border-radius:12px; background:rgba(0,0,0,.08); color:var(--blue)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hud">
+      <div class="score" id="scoreA">Score: 0</div>
+      <div class="title">TEAM Running Game</div>
+      <div class="score" id="scoreB">Best: 0</div>
+    </div>
+    <canvas id="game" width="1280" height="720" aria-label="TEAM Running Game canvas" role="img" tabindex="0"></canvas>
+
+    <div class="overlay" id="startOverlay">
+      <div class="card">
+        <div class="btns"><button id="startBtn" autofocus>Start (Space / Tap)</button></div>
+      </div>
+    </div>
+
+    <div class="overlay" id="gameOver" style="display:none">
+      <div class="card">
+        <h1 id="goTitle" style="color:var(--red); margin:.2rem 0 .6rem; font-size:clamp(20px,4vw,36px);">Game Over</h1>
+        <p><b>Score:</b> <span id="finalScore">0</span> &nbsp;•&nbsp; <b>Best:</b> <span id="bestScore">0</span></p>
+        <div class="btns">
+          <button id="retryBtn">Retry</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="muter"><button id="muteBtn" title="Toggle sounds">🔊 Sounds</button></div>
+  </div>
+
+<script>
+(() => {
+  // ===== Canvas Setup =====
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // ===== UI Elements =====
+  const scoreA = document.getElementById('scoreA');
+  const scoreB = document.getElementById('scoreB');
+  const startOverlay = document.getElementById('startOverlay');
+  const gameOverEl = document.getElementById('gameOver');
+  const startBtn = document.getElementById('startBtn');
+  const retryBtn = document.getElementById('retryBtn');
+  const finalScoreEl = document.getElementById('finalScore');
+  const bestScoreEl = document.getElementById('bestScore');
+  const muteBtn = document.getElementById('muteBtn');
+
+  // ===== Sound (WebAudio) =====
+  let audioCtx = null; let muted = false; let unlocked = false;
+  function unlockAudio(){ if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); unlocked = true; }
+  function beep(type='jump', vol=0.22){ if (muted || !unlocked) return; const now = audioCtx.currentTime; const o = audioCtx.createOscillator(); const g = audioCtx.createGain(); o.type = type==='hit'?'square':(type==='score'?'triangle':'sine'); o.frequency.setValueAtTime(type==='hit'?160:(type==='score'?880:520), now); g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(vol, now+0.01); g.gain.exponentialRampToValueAtTime(0.0001, now+(type==='hit'?0.35:0.18)); o.connect(g).connect(audioCtx.destination); o.start(now); o.stop(now+(type==='hit'?0.35:0.2)); }
+  muteBtn.addEventListener('click', ()=>{ muted = !muted; muteBtn.textContent = muted ? '🔇 Muted' : '🔊 Sounds'; });
+
+  // ===== Game State =====
+  const ROAD_Y = H * 0.78;
+  const SIDEWALK_TOP = ROAD_Y - 26; // buildings sit on this baseline
+  const gravity = 2200; const jumpVel = -820;
+  const player = { x: W*0.18, y: ROAD_Y-60, w:54, h:60, vy:0, onGround:true };
+
+  // tuned difficulty
+  let speed = 370;           // стартовая скорость
+  let maxSpeed = 1400;       // потолок скорости
+  let meters = 0;
+  let best = +localStorage.getItem('teamRunningHS') || 0;
+  let gameRunning = false;
+  let gameOver = false;
+  let last = performance.now();
+
+  let spawnTimer = 0;
+  let nextGap = 1.2;
+  let obstacles = [];
+
+  // offsets that freeze on pause/GO
+  let roadOffset = 0;
+
+  // input buffer to fix occasional Space/tap "lag"
+  let inputBuffer = 0; const BUFFER_WINDOW = 0.12; // seconds
+
+  // City decor (solid colors)
+  let clouds = []; let skylineFar = []; let skylineNear = []; let street = [];
+
+  scoreB.textContent = 'Best: ' + best;
+
+  const rand=(a,b)=>Math.random()*(b-a)+a;
+  const choice=a=>a[(Math.random()*a.length)|0];
+
+  function reset(){
+    speed = 370; meters = 0; gameOver = false; gameRunning = true; last = performance.now();
+    spawnTimer = 0; nextGap = 1.2; obstacles = []; roadOffset = 0; inputBuffer = 0;
+    player.y = ROAD_Y - player.h; player.vy = 0; player.onGround = true;
+    buildCity();
+  }
+
+  function buildCity(){
+    clouds = []; skylineFar = []; skylineNear = []; street = [];
+    for(let i=0;i<6;i++) clouds.push({x:rand(0,W), y:rand(20,140), r:rand(26,60)});
+    for(let i=0;i<12;i++) skylineFar.push(makeBuilding(rand(0,W), SIDEWALK_TOP, rand(60,140), rand(120,260)));
+    for(let i=0;i<10;i++) skylineNear.push(makeBuilding(rand(0,W), SIDEWALK_TOP, rand(80,160), rand(160,300)));
+    for(let i=0;i<16;i++) street.push(makeStreet(rand(0,W)));
+  }
+
+  const makeBuilding=(x,baseY,w,h)=>({x,baseY,w,h,windows:Math.random()<0.8});
+  const makeStreet=x=>({x,kind:choice(['lamp','sign','tree','box'])});
+
+  // ===== Input =====
+  function requestJump(){
+    inputBuffer = BUFFER_WINDOW;
+    if (!unlocked) unlockAudio();
+    if (!gameRunning && !gameOver){ startGame(); }
+  }
+  window.addEventListener('keydown', (e)=>{
+    if (e.code==='Space'||e.code==='ArrowUp'){ e.preventDefault(); requestJump(); }
+    if (e.code==='KeyR'&&gameOver){ e.preventDefault(); startGame(true); }
+  }, {passive:false});
+  window.addEventListener('pointerdown', ()=> requestJump());
+  window.addEventListener('touchstart', ()=> requestJump(), {passive:true});
+  startBtn.addEventListener('click', requestJump);
+  retryBtn.addEventListener('click', ()=> startGame(true));
+
+  function startGame(isRetry=false){
+    startOverlay.style.display='none';
+    gameOverEl.style.display='none';
+    reset();
+    if (isRetry) beep('score');
+  }
+
+  // ===== Obstacles (dense but fair) =====
+  function spawnObstacle(){
+    // Difficulty only from SPEED. More obstacles overall, but still fair.
+    const type = choice(['cone','hydrant','bin']);
+    let w,h; if(type==='cone'){w=28;h=46;} else if(type==='hydrant'){w=30;h=56;} else {w=44;h=54;}
+    const x = W + w + rand(40, 120);
+    obstacles.push({x, y: ROAD_Y-h, w, h, type});
+
+    // Gap in seconds depends only on current speed (370..1400)
+    // Shorter overall for higher density, with slight jitter
+    const t = Math.max(0, Math.min(1, (speed - 340) / (1400 - 340)));
+    const baseGap = 1.08 - 0.34 * t;           // чем быстрее, тем короче базовый интервал
+    const jitter  = rand(-0.05, 0.05);         // небольшой разброс
+    nextGap = Math.max(0.58, baseGap + jitter); // нижний порог для «спайков» плотности
+    spawnTimer = nextGap;
+  }
+
+  function drawObstacle(o){
+    if (o.type==='cone'){
+      ctx.fillStyle = '#ff7b00';
+      ctx.beginPath(); ctx.moveTo(o.x, o.y+o.h); ctx.lineTo(o.x+o.w/2, o.y); ctx.lineTo(o.x+o.w, o.y+o.h); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(o.x+4, o.y+o.h-20, o.w-8, 8); ctx.fillRect(o.x+6, o.y+o.h-36, o.w-12, 6);
+    } else if (o.type==='hydrant'){
+      ctx.fillStyle = '#e63946'; ctx.fillRect(o.x, o.y, o.w, o.h);
+      ctx.fillStyle = '#c81d25'; ctx.fillRect(o.x-6, o.y+o.h*0.45, 6, 10); ctx.fillRect(o.x+o.w, o.y+o.h*0.45, 6, 10);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(o.x+8, o.y+6, o.w-16, 4);
+    } else {
+      ctx.fillStyle = '#2ecc71';
+      ctx.fillRect(o.x, o.y, o.w, o.h);
+    }
+  }
+
+  // ===== Player (cartoon, solid colors) =====
+  function drawPlayer(){
+    const t = performance.now()*0.006;
+    const bob = Math.sin(t)*(player.onGround?2:5);
+    const x=player.x, y=player.y-bob, w=player.w, h=player.h;
+    // body
+    ctx.fillStyle = varBlue(); ctx.fillRect(x, y, w, h);
+    // face
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x+10, y+8, w-20, 22);
+    // eyes
+    const blink = ((Math.sin(t*1.3)+1)/2) < 0.08 ? 0 : 1;
+    ctx.fillStyle = '#0a0a14';
+    if (blink){ ctx.fillRect(x+20, y+16, 6, 6); ctx.fillRect(x+w-26, y+16, 6, 6);}
+    else { ctx.fillRect(x+19, y+18, 8, 2); ctx.fillRect(x+w-27, y+18, 8, 2); }
+    // smile
+    ctx.fillRect(x+w/2-8, y+26, 16, 2);
+    // cap
+    ctx.fillStyle = varRed(); ctx.fillRect(x+8, y+4, w-16, 6); ctx.fillRect(x+w-22, y+10, 18, 4);
+    // legs
+    ctx.fillStyle = '#0a0a14'; ctx.fillRect(x+10, y+h-12, 10, 12); ctx.fillRect(x+w-20, y+h-12, 10, 12);
+    // shoes
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x+8, y+h-6, 14, 6); ctx.fillRect(x+w-22, y+h-6, 14, 6);
+  }
+
+  // ===== City Draw =====
+  function drawCity(){
+    for(const c of clouds){ drawCloud(c.x,c.y,c.r); }
+    for(const b of skylineFar){ drawBuilding(b, true); }
+    for(const b of skylineNear){ drawBuilding(b, false); }
+    ctx.fillStyle = getVar('--sidewalk'); ctx.fillRect(0, SIDEWALK_TOP, W, 26);
+    ctx.fillStyle = getVar('--road'); ctx.fillRect(0, ROAD_Y, W, H-ROAD_Y);
+    // lane marks freeze when paused
+    ctx.fillStyle = '#f7f7f7';
+    const dashW=60, dashGap=40;
+    const offset=(roadOffset/6) % (dashW+dashGap);
+    for(let x=-offset; x<W; x+=dashW+dashGap){ ctx.fillRect(x, ROAD_Y+34, dashW, 6); }
+    for(const s of street){ drawStreet(s); }
+  }
+
+  function getVar(name){ return getComputedStyle(document.documentElement).getPropertyValue(name) }
+  function varRed(){ return getVar('--red') || '#C9301F'; }
+  function varBlue(){ return getVar('--blue') || '#132766'; }
+  function drawCloud(x,y,r){ ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.arc(x+r*0.8, y+5, r*0.8, 0, Math.PI*2); ctx.arc(x-r*0.8, y+10, r*0.7, 0, Math.PI*2); ctx.fill(); }
+  function drawBuilding(b, far){
+    ctx.fillStyle = far? getVar('--b1') : getVar('--b2');
+    ctx.fillRect(b.x, b.baseY-b.h, b.w, b.h);
+    if (b.windows){
+      ctx.fillStyle = getVar('--window');
+      const cols=Math.max(2,Math.floor(b.w/20));
+      const rows=Math.max(2,Math.floor(b.h/28));
+      for(let i=1;i<cols;i++){
+        for(let j=1;j<rows;j++){
+          if (Math.random()<0.15) continue;
+          const wx=b.x+i*(b.w/cols)-6;
+          const wy=(b.baseY-b.h)+j*(b.h/rows)-6;
+          ctx.fillRect(wx, wy, 8, 8);
+        }
+      }
+    }
+  }
+  function drawStreet(s){
+    if (s.kind==='lamp'){
+      ctx.fillStyle = '#25253a'; ctx.fillRect(s.x, ROAD_Y-50, 6, 50);
+      ctx.fillStyle = '#ffd86b'; ctx.beginPath(); ctx.arc(s.x+3, ROAD_Y-54, 8, 0, Math.PI*2); ctx.fill();
+    } else if (s.kind==='sign'){
+      ctx.fillStyle = varBlue(); ctx.fillRect(s.x-10, ROAD_Y-56, 40, 22);
+      ctx.strokeStyle = varRed(); ctx.lineWidth=2; ctx.strokeRect(s.x-10, ROAD_Y-56, 40, 22);
+    } else if (s.kind==='tree'){
+      ctx.fillStyle = '#2f2f44'; ctx.fillRect(s.x+10, ROAD_Y-24, 6, 24);
+      ctx.fillStyle = '#00c6ff'; ctx.beginPath(); ctx.arc(s.x+13, ROAD_Y-32, 12, 0, Math.PI*2); ctx.fill();
+    } else {
+      ctx.fillStyle = '#5b5b73'; ctx.fillRect(s.x, ROAD_Y-18, 24, 18);
+    }
+  }
+
+  // ===== Physics & Loop =====
+  function update(dt){
+    // Buffered input: fire jump as soon as grounded
+    if (inputBuffer>0){
+      inputBuffer -= dt;
+      if (player.onGround && gameRunning){
+        player.vy = jumpVel; player.onGround = false; beep('jump'); inputBuffer = 0;
+      }
+    }
+
+    if (!gameRunning) return;
+
+    // speed & score (steady growth; higher ceiling)
+    speed = Math.min(maxSpeed, speed + dt*22);
+    meters += speed * dt * 0.08;
+    const score = Math.floor(meters);
+    if (score>0 && score%100===0) beep('score', 0.1);
+
+    // player physics
+    player.vy += gravity*dt; player.y += player.vy*dt;
+    if (player.y >= ROAD_Y - player.h){ player.y = ROAD_Y - player.h; player.vy = 0; player.onGround = true; }
+
+    // parallax movement (use offsets so we can freeze later)
+    roadOffset = (roadOffset + speed*dt) % 2000;
+    for(const c of clouds){ c.x -= speed*0.05*dt; if (c.x < -120) c.x = W + rand(0,200), c.y = rand(20,140); }
+    for(const b of skylineFar){ b.x -= speed*0.10*dt; if (b.x < -b.w-40) Object.assign(b, makeBuilding(W+rand(0,200), SIDEWALK_TOP, rand(60,140), rand(120,260))); }
+    for(const b of skylineNear){ b.x -= speed*0.16*dt; if (b.x < -b.w-40) Object.assign(b, makeBuilding(W+rand(0,200), SIDEWALK_TOP, rand(80,160), rand(160,300))); }
+    for(const s of street){ s.x -= speed*0.34*dt; if (s.x < -80){ s.x = W + rand(0,120); s.kind = choice(['lamp','sign','tree','box']); } }
+
+    // obstacles — dense, no doubles
+    spawnTimer -= dt;
+    if (spawnTimer <= 0){
+      const lastObs = obstacles[obstacles.length-1];
+      const t = Math.max(0, Math.min(1, (speed - 340) / (1400 - 340)));
+      const minDist = (50 + (100-50)*(1-t)); // 100px at slow -> 50px at fast
+      if (!lastObs || lastObs.x < W - minDist){
+        spawnObstacle();
+      } else {
+        spawnTimer = 0.18; // small delay then re-check
+      }
+    }
+    for(const o of obstacles){ o.x -= speed*dt; }
+    obstacles = obstacles.filter(o => o.x + o.w > -10);
+
+    // collisions
+    for(const o of obstacles){
+      if (rectHit(player.x+6, player.y+6, player.w-12, player.h-10, o.x, o.y, o.w, o.h)) return crash(score);
+    }
+
+    scoreA.textContent = 'Score: ' + score;
+    if (score > best){ best = score; scoreB.textContent = 'Best: ' + best; }
+  }
+
+  function rectHit(ax,ay,aw,ah,bx,by,bw,bh){
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  }
+
+  function crash(score){
+    gameRunning = false; gameOver = true; beep('hit', 0.28);
+    localStorage.setItem('teamRunningHS', Math.max(best, score));
+    finalScoreEl.textContent = score; bestScoreEl.textContent = Math.max(best, score);
+    setTimeout(()=>{ gameOverEl.style.display='grid'; }, 200);
+  }
+
+  function render(){
+    ctx.clearRect(0,0,W,H);
+    drawCity();
+    for(const o of obstacles) drawObstacle(o);
+    drawPlayer();
+  }
+
+  function loop(now){
+    const dt = Math.min(0.033, (now-last)/1000);
+    last = now; update(dt); render(); requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // Start overlay
+  (function showStart(){ startOverlay.style.display = 'grid'; })();
+  document.addEventListener('visibilitychange', ()=>{ last = performance.now(); });
+
+  // ===== Lightweight internal tests (DEV-only) =====
+  const DEV = false; // flip to true for console tests
+  if (DEV) {
+    console.group('%cSpawn logic tests','color:#132766;font-weight:bold');
+    const speeds = [370, 700, 1100, 1400];
+    for (const sp of speeds){
+      let fakeSpeed = sp; let fakeSpawnTimer = 0; let fakeObstacles = [];
+      function fakeSpawn(){
+        const t = Math.max(0, Math.min(1, (fakeSpeed - 340) / (1400 - 340)));
+        const baseGap = 1.08 - 0.34 * t;
+        const nextGap = Math.max(0.58, baseGap);
+        const minDist = (50 + (100-50)*(1-t));
+        const last = fakeObstacles[fakeObstacles.length-1];
+        if (!last || last.x < 1280 - minDist){ fakeObstacles.push({x:1280}); }
+        return nextGap;
+      }
+      for (let i=0;i<10;i++){ fakeSpawnTimer = fakeSpawn(); for (const o of fakeObstacles){ o.x -= fakeSpeed*fakeSpawnTimer; } fakeObstacles = fakeObstacles.filter(o=>o.x>-10); }
+      const ok = fakeObstacles.every((o,i,arr)=> i===0 || (arr[i-1].x - o.x) >= 45);
+      console.log('speed', sp, 'no-doubles:', ok, 'on-screen:', fakeObstacles.length);
+    }
+    console.groupEnd();
+  }
+})();
+</script>
+</body>
+</html>
